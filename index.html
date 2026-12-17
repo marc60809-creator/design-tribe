@@ -1,0 +1,1876 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>設計部落｜一人公司 3D 工作部落原型</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <style>
+    :root {
+      --bg-cream: #faf6ee;
+      --panel-bg: rgba(250, 246, 238, 0.94);
+      --border-warm: #e2d9c8;
+      --forest: #1e4d3b;
+      --forest-light: #2d6a51;
+      --terracotta: #c46e2f;
+      --ink: #252b27;
+      --muted: #656e68;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: "Inter", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+      color: var(--ink);
+      background: #9ac592;
+      user-select: none;
+    }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      cursor: grab;
+    }
+    #canvas-container:active { cursor: grabbing; }
+
+    /* Custom subtle scrollbar */
+    .warm-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
+    .warm-scroll::-webkit-scrollbar-track { background: transparent; }
+    .warm-scroll::-webkit-scrollbar-thumb { background: #cfc4b0; border-radius: 9999px; }
+    .warm-scroll::-webkit-scrollbar-thumb:hover { background: #b5a78e; }
+
+    /* Floating 3D House Labels */
+    #labels-layer {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 15;
+      overflow: hidden;
+    }
+    .house-label {
+      position: absolute;
+      transform: translate(-50%, -100%);
+      pointer-events: auto;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px 6px 8px;
+      background: rgba(252, 249, 242, 0.94);
+      border: 1px solid #dfd4c0;
+      border-radius: 10px;
+      box-shadow: 0 4px 14px rgba(30, 48, 36, 0.14);
+      transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease, opacity 0.2s ease;
+      backdrop-filter: blur(6px);
+      white-space: nowrap;
+    }
+    .house-label:hover, .house-label.active {
+      transform: translate(-50%, -108%) scale(1.04);
+      border-color: var(--forest);
+      box-shadow: 0 8px 20px rgba(30, 77, 59, 0.22);
+      z-index: 25;
+    }
+    .house-label.dimmed {
+      opacity: 0.35;
+    }
+    .house-label-badge {
+      min-width: 20px;
+      height: 20px;
+      padding: 0 5px;
+      border-radius: 9999px;
+      background: var(--terracotta);
+      color: #fff;
+      font-size: 11px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      line-height: 1;
+    }
+    .house-label-badge.done {
+      background: var(--forest);
+    }
+
+    /* Drawer transitions */
+    #detail-drawer {
+      transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease;
+    }
+    #detail-drawer.closed {
+      transform: translateX(104%);
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    @media (max-width: 767px) {
+      #detail-drawer {
+        top: auto !important;
+        left: 0 !important;
+        right: 0 !important;
+        bottom: 0 !important;
+        width: 100% !important;
+        height: 68vh !important;
+        border-left: none !important;
+        border-top: 1px solid var(--border-warm) !important;
+        border-radius: 18px 18px 0 0 !important;
+      }
+      #detail-drawer.closed {
+        transform: translateY(105%) !important;
+      }
+      .house-label {
+        padding: 4px 8px 4px 6px;
+        gap: 6px;
+      }
+      .house-label .label-sub { display: none; }
+    }
+
+    /* Toast */
+    #toast {
+      transition: transform 0.25s ease, opacity 0.25s ease;
+    }
+    #toast.hidden-toast {
+      transform: translate(-50%, 16px);
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .glass-panel {
+      background: var(--panel-bg);
+      backdrop-filter: blur(10px);
+      border-color: var(--border-warm);
+    }
+  </style>
+</head>
+<body>
+  <!-- 3D Scene Container -->
+  <div id="canvas-container" aria-label="設計部落 3D 互動村落"></div>
+
+  <!-- Projected 3D House Labels -->
+  <div id="labels-layer"></div>
+
+  <!-- Top Header -->
+  <header class="fixed top-0 left-0 right-0 z-30 h-14 px-3 md:px-4 flex items-center justify-between border-b glass-panel shadow-sm">
+    <div class="flex items-center gap-2.5 min-w-0">
+      <button id="toggle-sidebar-btn" class="md:hidden w-8 h-8 rounded-lg border border-[#dfd4c0] bg-white/80 flex items-center justify-center text-[#1e4d3b]" title="切換家屋清單">
+        <i data-lucide="panel-left" class="w-4 h-4"></i>
+      </button>
+      <div class="w-8 h-8 rounded-lg bg-[#1e4d3b] text-[#faf6ee] flex items-center justify-center font-bold text-sm shrink-0 shadow-sm">
+        設
+      </div>
+      <div class="min-w-0">
+        <div class="font-bold text-sm md:text-[15px] leading-tight text-[#1e2d25] truncate">設計部落｜一人公司工作部落</div>
+        <div class="text-[11px] text-[#656e68] truncate hidden sm:block">Design Tribe・從洽談到保固，每一關都留下證據</div>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-1.5 md:gap-2 shrink-0">
+      <button id="btn-open-boss" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-[#d6ccb8] bg-white/80 hover:bg-[#1e4d3b] hover:text-white hover:border-[#1e4d3b] transition flex items-center gap-1.5">
+        <i data-lucide="layout-dashboard" class="w-3.5 h-3.5"></i>
+        <span class="hidden sm:inline">頭目儀表板</span>
+      </button>
+      <button id="btn-open-skills" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-[#d6ccb8] bg-white/80 hover:bg-[#1e4d3b] hover:text-white hover:border-[#1e4d3b] transition flex items-center gap-1.5">
+        <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+        <span class="hidden sm:inline">AI 技能總覽</span>
+      </button>
+      <button id="btn-open-help" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-[#d6ccb8] bg-white/80 hover:bg-[#f0e8d8] transition flex items-center gap-1">
+        <i data-lucide="help-circle" class="w-3.5 h-3.5"></i>
+        <span class="hidden sm:inline">說明</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Left Sidebar: 8 Houses + Search + Gamification -->
+  <aside id="left-sidebar" class="fixed top-14 left-0 bottom-12 z-20 w-64 border-r glass-panel flex flex-col transition-transform duration-300 -translate-x-full md:translate-x-0 shadow-lg md:shadow-none">
+    <div class="p-3 border-b border-[#e2d9c8]">
+      <div class="flex items-center justify-between mb-2">
+        <span class="text-xs font-bold tracking-wide text-[#1e4d3b]">八座家屋</span>
+        <button id="collapse-sidebar-btn" class="text-[11px] px-2 py-0.5 rounded-md border border-[#d8cebb] bg-white/70 hover:bg-white text-[#535c56]">收合</button>
+      </div>
+      <div class="relative">
+        <i data-lucide="search" class="w-3.5 h-3.5 text-[#8a8375] absolute left-2.5 top-1/2 -translate-y-1/2"></i>
+        <input id="search-input" type="text" placeholder="搜尋 SOP、證據或技能…" class="w-full pl-8 pr-7 py-1.5 text-xs rounded-lg border border-[#d8cebb] bg-white/90 focus:outline-none focus:border-[#1e4d3b] placeholder:text-[#9c9484]" />
+        <button id="clear-search-btn" class="hidden absolute right-2 top-1/2 -translate-y-1/2 text-[#8a8375] hover:text-[#252b27]" title="清除搜尋">
+          <i data-lucide="x" class="w-3.5 h-3.5"></i>
+        </button>
+      </div>
+    </div>
+
+    <div id="house-list" class="flex-1 overflow-y-auto warm-scroll p-2 space-y-1">
+      <!-- Rendered dynamically -->
+    </div>
+
+    <!-- Bottom Gamification Card -->
+    <div class="p-3 border-t border-[#e2d9c8] bg-[#f4eee2]/90">
+      <div class="flex items-center justify-between mb-1.5">
+        <div class="flex items-center gap-1.5">
+          <span class="w-5 h-5 rounded-md bg-[#1e4d3b] text-white text-[10px] font-bold flex items-center justify-center">Lv</span>
+          <span id="gamify-level" class="text-xs font-bold text-[#1e2d25]">Lv.1 部落開拓者</span>
+        </div>
+        <span id="gamify-xp" class="text-[11px] font-semibold text-[#c46e2f]">0 XP</span>
+      </div>
+      <div class="w-full h-2 rounded-full bg-[#e2d8c5] overflow-hidden mb-1.5">
+        <div id="gamify-bar" class="h-full rounded-full bg-[#1e4d3b] transition-all duration-300" style="width: 0%;"></div>
+      </div>
+      <div class="flex items-center justify-between text-[11px] text-[#656e68]">
+        <span id="gamify-badges">0 / 8 家徽</span>
+        <span id="gamify-sop-count">0 / 24 關卡</span>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Floating Re-open Sidebar Button (when collapsed on desktop) -->
+  <button id="expand-sidebar-btn" class="hidden fixed top-[68px] left-3 z-20 px-2.5 py-1.5 rounded-lg border glass-panel shadow-md text-xs font-semibold text-[#1e4d3b] items-center gap-1.5 hover:bg-white transition">
+    <i data-lucide="panel-left-open" class="w-3.5 h-3.5"></i>
+    八座家屋
+  </button>
+
+  <!-- Bottom Control Bar -->
+  <footer class="fixed bottom-0 left-0 right-0 z-20 h-12 px-3 md:px-4 flex items-center justify-between border-t glass-panel text-xs">
+    <div class="flex items-center gap-2 overflow-x-auto no-scrollbar">
+      <button id="btn-overview" class="px-2.5 py-1 rounded-md border border-[#d6ccb8] bg-white/90 hover:bg-[#1e4d3b] hover:text-white transition font-medium flex items-center gap-1 shrink-0">
+        <i data-lucide="compass" class="w-3.5 h-3.5"></i>
+        全景
+      </button>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <span class="text-[#656e68] hidden sm:inline">光線</span>
+        <select id="lighting-select" class="px-2 py-1 rounded-md border border-[#d6ccb8] bg-white/90 text-xs focus:outline-none focus:border-[#1e4d3b]">
+          <option value="morning">清晨系統</option>
+          <option value="sunset">暖陽午後</option>
+          <option value="night">營火夜晚</option>
+        </select>
+      </div>
+      <label class="flex items-center gap-1.5 text-[#535c56] cursor-pointer shrink-0 pl-1">
+        <input id="reduce-motion-toggle" type="checkbox" class="rounded border-[#cfc4b0] accent-[#1e4d3b]" />
+        <span class="hidden sm:inline">減少動態</span>
+      </label>
+    </div>
+    <div class="text-[11px] text-[#6f7771] hidden md:flex items-center gap-3 shrink-0">
+      <span>拖曳旋轉・滾輪縮放・點家屋看 SOP 與 AI 技能</span>
+      <span id="live-clock" class="font-mono font-semibold text-[#1e4d3b]">--:--</span>
+    </div>
+  </footer>
+
+  <!-- Initial Intro Card (bottom-right, hides when drawer is open) -->
+  <div id="intro-card" class="fixed right-4 bottom-16 z-20 w-72 sm:w-80 rounded-2xl border glass-panel p-4 shadow-xl transition-all duration-300">
+    <div class="text-[11px] font-semibold text-[#656e68] mb-1">一人設計公司・建築／室裝 × 品牌</div>
+    <h2 class="text-lg font-bold leading-snug text-[#1c2b22] mb-2">從洽談到保固，<br />每一關都留下證據。</h2>
+    <p class="text-xs text-[#555e58] leading-relaxed mb-3.5">
+      八座家屋拆解你的全部職能：00 頭目家負責總控儀表板，01～07 收納每關必留證據與 20 項可複用 AI 技能。點選任一座家屋開始檢核與收集家徽。
+    </p>
+    <button id="btn-start-sop" class="w-full py-2.5 rounded-xl bg-[#1e4d3b] hover:bg-[#27624c] text-white text-xs font-bold transition shadow-sm flex items-center justify-center gap-1.5">
+      <span>從 06 行政與 SOP 家屋開始</span>
+      <i data-lucide="arrow-right" class="w-3.5 h-3.5"></i>
+    </button>
+  </div>
+
+  <!-- Right-Side Detail Drawer -->
+  <aside id="detail-drawer" class="closed fixed top-14 right-0 bottom-12 z-30 w-full md:w-[440px] border-l glass-panel shadow-2xl flex flex-col">
+    <!-- Header -->
+    <div id="drawer-header" class="p-4 border-b border-[#e2d9c8] flex items-start justify-between gap-3 shrink-0 bg-[#f6f1e6]/90">
+      <div class="min-w-0">
+        <div id="drawer-kicker" class="text-[11px] font-bold tracking-wide text-[#c46e2f] mb-0.5">00 頭目家</div>
+        <h2 id="drawer-title" class="text-lg font-bold text-[#1c2b22] leading-tight">總控儀表板與決策</h2>
+        <p id="drawer-subtitle" class="text-xs text-[#5d6660] mt-1 leading-relaxed"></p>
+      </div>
+      <button id="drawer-close-btn" class="w-8 h-8 rounded-lg border border-[#d8cebb] bg-white/80 hover:bg-white flex items-center justify-center text-[#535c56] shrink-0" title="關閉面板">
+        <i data-lucide="x" class="w-4 h-4"></i>
+      </button>
+    </div>
+
+    <!-- Scrollable Body -->
+    <div id="drawer-body" class="flex-1 overflow-y-auto warm-scroll p-4 space-y-4">
+      <!-- Dynamic Content -->
+    </div>
+  </aside>
+
+  <!-- Help Modal -->
+  <div id="help-modal" class="hidden fixed inset-0 z-50 bg-[#1a241d]/45 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-md rounded-2xl border border-[#e2d9c8] bg-[#faf6ee] shadow-2xl p-5">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-base font-bold text-[#1e4d3b]">操作說明與部落規則</h3>
+        <button id="help-close-btn" class="w-7 h-7 rounded-lg border border-[#d8cebb] bg-white flex items-center justify-center text-[#535c56]">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div class="space-y-3 text-xs text-[#454f49] leading-relaxed">
+        <div class="p-3 rounded-xl bg-white/80 border border-[#e6decb]">
+          <div class="font-bold text-[#1e2d25] mb-1">3D 視角操作</div>
+          <p>左鍵拖曳可旋轉部落視角，滾輪（或雙指）可縮放。點擊任何一座 3D 家屋、上方浮動標籤或左側清單，即可平滑飛近並打開右側面板。</p>
+        </div>
+        <div class="p-3 rounded-xl bg-white/80 border border-[#e6decb]">
+          <div class="font-bold text-[#1e2d25] mb-1">XP、等級與家徽</div>
+          <p>勾選任一座家屋內的「SOP 關卡」即可獲得 <strong>+15 XP</strong>；把某座家屋的 SOP 全部完成，即自動解鎖該家屋的<strong>家徽</strong>，並同步更新 00 頭目家的 KPI 儀表板（狀態保存在本機瀏覽器）。</p>
+        </div>
+        <div class="p-3 rounded-xl bg-white/80 border border-[#e6decb]">
+          <div class="font-bold text-[#1e2d25] mb-1">AI 技能優先級</div>
+          <p>
+            <span class="inline-block px-1.5 py-0.5 rounded bg-[#1e4d3b] text-white font-bold text-[10px]">P0</span> 立刻開發（6 個核心開張技能）
+            <span class="inline-block px-1.5 py-0.5 rounded bg-[#c46e2f] text-white font-bold text-[10px] ml-1">P1</span> 接案時補齊
+            <span class="inline-block px-1.5 py-0.5 rounded bg-[#5e756b] text-white font-bold text-[10px] ml-1">P2</span> 進階自動化
+          </p>
+        </div>
+        <div class="flex items-center justify-between pt-2">
+          <button id="btn-reset-progress" class="px-3 py-1.5 rounded-lg border border-[#d9a282] text-[#9e4722] bg-[#fdf3ed] hover:bg-[#fae4d8] font-semibold">重設所有勾選進度</button>
+          <button id="help-ok-btn" class="px-4 py-1.5 rounded-lg bg-[#1e4d3b] text-white font-semibold hover:bg-[#27624c]">開始探索</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="hidden-toast fixed bottom-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-[#1e4d3b] text-[#faf6ee] text-xs font-semibold shadow-lg flex items-center gap-2 whitespace-nowrap">
+    <i data-lucide="check-circle-2" class="w-3.5 h-3.5 text-[#a7f0cb]"></i>
+    <span id="toast-text">已複製</span>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. TRIBE DATA MODEL (Exact finalized 8 houses, SOPs, evidence & AI Skills)
+    // =========================================================================
+    const TRIBE_DATA = [
+      {
+        id: 'h00',
+        code: '00',
+        name: '頭目家',
+        shortName: '00 頭目家',
+        subtitle: '總控儀表板與決策',
+        icon: 'crown',
+        roofColor: 0xd96b27,
+        wallColor: 0xf7efe1,
+        accentColor: '#c46e2f',
+        pos: { x: 0.4, z: 0.0 },
+        scale: 1.25,
+        style: 'pavilion',
+        principle: '不人工重填進度表，所有狀態都由 01～07 的證據檔案與 Google Sheets / Calendar 自動彙整。',
+        sops: [
+          { id: 'h00_s1', title: 'SOP 1｜每日晨檢', desc: '查看未完成工作、逾期與卡關項目（紅燈優先處理）。', evidence: '當日 3 項最高優先任務' },
+          { id: 'h00_s2', title: 'SOP 2｜雙週排程同步', desc: '將案件里程碑、請款節點、月底例行事項寫入 Google 日曆。', evidence: '雙週行程表與提醒事件' },
+          { id: 'h00_s3', title: 'SOP 3｜案件結案覆盤', desc: '結案後統計實際工時、毛利率與卡關原因，決定是否更新 SOP。', evidence: '一頁式結案覆盤卡' }
+        ],
+        skills: [
+          { id: 'tribe-daily-brief', priority: 'P0', input: '讀取案件表與 Google 日曆', output: '今日 3 件事、逾期與卡關預警' },
+          { id: 'case-postmortem', priority: 'P2', input: '匯入結案時間線與收支表', output: '毛利分析、延誤原因與 SOP 修正建議' }
+        ]
+      },
+      {
+        id: 'h01',
+        code: '01',
+        name: '業務與品牌',
+        shortName: '01 業務與品牌',
+        subtitle: '獲客・內容・選物',
+        icon: 'megaphone',
+        roofColor: 0x3b8ea5,
+        wallColor: 0xf6f3eb,
+        accentColor: '#3b8ea5',
+        pos: { x: -7.6, z: -2.0 },
+        scale: 0.96,
+        style: 'cafe',
+        principle: '每次洽談結束 24 小時內必有文字紀錄；內容創作與室裝獲客共用同一套「馬克」北歐暖居人設。',
+        sops: [
+          { id: 'h01_s1', title: 'SOP 1｜內容與導流', desc: '每週固定產出北歐風暖居、經典家具或永續居家貼文（主文不放外連，連結放首則留言）及賣貨便選物素材。', evidence: '貼文排程表與互動數據' },
+          { id: 'h01_s2', title: 'SOP 2｜初次洽談與需求盤點', desc: '記錄屋況、坪數、預算區間、入住時程、家庭成員與風格偏好。', evidence: '客戶需求表（Brief）＋現場照片' },
+          { id: 'h01_s3', title: 'SOP 3｜接案評估與回覆', desc: '確認預算、時程與風險是否符合承接標準，寄出合作流程與收費說明。', evidence: '已寄出的設計提案信／訊息截圖' }
+        ],
+        skills: [
+          { id: 'marc-content-studio', priority: 'P1', input: '一個設計主題或選物照片', output: 'Threads 貼文、圖片分鏡提示詞與首則留言導流文' },
+          { id: 'client-intake-brief', priority: 'P0', input: '洽談錄音逐字稿或筆記', output: '結構化客戶需求表、風險紅旗與下一步清單' },
+          { id: 'inquiry-reply-draft', priority: 'P1', input: '客戶需求表與檔期', output: '個人化合作說明與初次報價範圍草稿' }
+        ]
+      },
+      {
+        id: 'h02',
+        code: '02',
+        name: '設計與製圖',
+        shortName: '02 設計與製圖',
+        subtitle: '丈量・BIM・提案・施工圖',
+        icon: 'compass',
+        roofColor: 0x5c7682,
+        wallColor: 0xeee9dd,
+        accentColor: '#4e6b78',
+        pos: { x: -3.2, z: -7.5 },
+        scale: 1.0,
+        style: 'studio',
+        principle: '任何設計定案都必須有客戶書面確認，才進入下一階段製圖或發包。',
+        sops: [
+          { id: 'h02_s1', title: 'SOP 1｜現場丈量與現況建檔', desc: '記錄樑柱高度、窗戶採光、給排水位置與總電源箱，建置現況模型。', evidence: '丈量草圖、現況照片（依房間編號）與現況 CAD／Revit 檔' },
+          { id: 'h02_s2', title: 'SOP 2｜概念提案與微氣候檢核', desc: '產出 2 版平面配置、風格 Moodboard，必要時跑 Forma／採光通風分析與 3D 彩現圖。', evidence: '提案簡報（PDF／PPTX）＋客戶選定版本簽認紀錄' },
+          { id: 'h02_s3', title: 'SOP 3｜施工圖與圖面稽核', desc: '完成拆除、隔間、水電弱電、天花、木作、燈具與立面圖，並做圖面衝突檢查。', evidence: '施工圖發行版（標註版次與日期）＋出圖檢核表' }
+        ],
+        skills: [
+          { id: 'design-3d-deck', priority: 'P0', input: '平面配置、3D 彩現圖與概念筆記', output: '結構化提案簡報（.pptx）' },
+          { id: 'measure-checklist-gen', priority: 'P1', input: '物件類型與坪數', output: '客製化現場丈量與拍照檢核表' },
+          { id: 'drawing-qa-checker', priority: 'P2', input: '施工圖清單／圖說文字', output: '常見漏標、衝突與法規風險檢核表' }
+        ]
+      },
+      {
+        id: 'h03',
+        code: '03',
+        name: '工務與現場',
+        shortName: '03 工務與現場',
+        subtitle: '監造・進度・缺失・驗收',
+        icon: 'hard-hat',
+        roofColor: 0xc98a2c,
+        wallColor: 0xf4ece0,
+        accentColor: '#c98a2c',
+        pos: { x: 6.4, z: -6.2 },
+        scale: 0.98,
+        style: 'workshop',
+        principle: '工地現場不靠記憶溝通；所有口頭決議、變更與缺失都必須拍照留痕並標註日期。',
+        sops: [
+          { id: 'h03_s1', title: 'SOP 1｜開工與保護放樣', desc: '確認管理室施工申請、電梯與公設保護、拆除範圍放樣。', evidence: '開工前保護照片＋施工許可影本' },
+          { id: 'h03_s2', title: 'SOP 2｜階段進度回報', desc: '依拆除、水電、泥作、木作、油漆、細清節點紀錄現場狀況，並同步更新總控台。', evidence: '週報（附前後對比照）與現場對話確認截圖' },
+          { id: 'h03_s3', title: 'SOP 3｜變更與追加減', desc: '只要現場需求變動，先出書面說明與金額影響，簽認後再施工。', evidence: '設計／工程變更確認單' },
+          { id: 'h03_s4', title: 'SOP 4｜缺失修繕與驗收保固', desc: '逐項列管缺失、複驗銷案，結案交付操作手冊與保固資訊。', evidence: '缺失清單（含改善前後照）、驗收單與保固書' }
+        ],
+        skills: [
+          { id: 'site-log-to-report', priority: 'P1', input: '手機現場筆記與照片說明', output: '給屋主的工地進度週報＋待辦追蹤表' },
+          { id: 'defect-punchlist', priority: 'P1', input: '驗收現場語音或條列問題', output: '分類缺失單（工種／位置／改善期限／驗收欄）' },
+          { id: 'change-order-doc', priority: 'P0', input: '變更內容與報價明細', output: '正式追加減確認單（含工期影響）' }
+        ]
+      },
+      {
+        id: 'h04',
+        code: '04',
+        name: '財務與合約',
+        shortName: '04 財務與合約',
+        subtitle: '報價・合約・請款・毛利',
+        icon: 'landmark',
+        roofColor: 0x3b7a57,
+        wallColor: 0xf7f2e8,
+        accentColor: '#3b7a57',
+        pos: { x: 9.0, z: -0.2 },
+        scale: 0.98,
+        style: 'gable',
+        principle: '未收到階段款或未簽署合約前，不啟動對應階段的正式發包與施工圖交付。',
+        sops: [
+          { id: 'h04_s1', title: 'SOP 1｜報價與毛利試算', desc: '區分設計費、工程費與代購費，核對單位、數量、含稅／未稅與預期毛利。', evidence: '內部成本毛利表＋對外報價單' },
+          { id: 'h04_s2', title: 'SOP 2｜合約審閱與簽署', desc: '確認付款期數、保固年限、逾期罰則、智慧財產權與解約條件。', evidence: '雙方用印合約掃描檔（PDF）' },
+          { id: 'h04_s3', title: 'SOP 3｜請款與零用金對帳', desc: '依節點開立請款單與發票／收據，月底統一對帳。', evidence: '請款單、匯款水單截圖與月結現金流表' }
+        ],
+        skills: [
+          { id: 'quote-margin-audit', priority: 'P0', input: '報價明細表（CSV／Excel）', output: '漏項警示、單價異常檢查與毛利率試算' },
+          { id: 'payment-milestone-notice', priority: 'P1', input: '合約付款條件與目前進度', output: '階段請款單與禮貌提醒信草稿' },
+          { id: 'contract-risk-review', priority: 'P1', input: '設計／工程合約草稿', output: '缺漏條款清單、風險提示與修改建議' }
+        ]
+      },
+      {
+        id: 'h05',
+        code: '05',
+        name: '採購與廠商',
+        shortName: '05 採購與廠商',
+        subtitle: '選樣・型錄・發包・比價',
+        icon: 'package',
+        roofColor: 0x9b5a3c,
+        wallColor: 0xf1e6d6,
+        accentColor: '#9b5a3c',
+        pos: { x: 6.2, z: 6.2 },
+        scale: 0.96,
+        style: 'warehouse',
+        principle: '每項關鍵建材與家具至少保留 2 家報價或替代方案，並記下交期與售後聯絡人。',
+        sops: [
+          { id: 'h05_s1', title: 'SOP 1｜選樣板整理', desc: '依空間建立木地板、磁磚、塗料、五金、燈具與家具清單，標註型號與來源。', evidence: '材料選樣板（Material Board）與規格表' },
+          { id: 'h05_s2', title: 'SOP 2｜詢價與廠商比價', desc: '將施工圖與數量表發給配合工班／廠商，統一格式收回報價。', evidence: '詢價單與比價總表' },
+          { id: 'h05_s3', title: 'SOP 3｜叫料與交期追蹤', desc: '確認下單數量（含損耗）、送貨地址、搬運與上樓條件，避免工地停工等料。', evidence: '訂購單＋出貨確認訊息' }
+        ],
+        skills: [
+          { id: 'vendor-bid-compare', priority: 'P1', input: '多家廠商報價單', output: '統一項目並排的比價表、價差原因與建議選項' },
+          { id: 'material-spec-sheet', priority: 'P2', input: '選樣清單與型錄資訊', output: '給業主確認與給工班叫料雙版本的規格表' }
+        ]
+      },
+      {
+        id: 'h06',
+        code: '06',
+        name: '行政與 SOP',
+        shortName: '06 行政與 SOP',
+        subtitle: '留痕・歸檔・技能工廠',
+        icon: 'folder-kanban',
+        roofColor: 0x265947,
+        wallColor: 0xf9f4ea,
+        accentColor: '#1e4d3b',
+        pos: { x: -5.8, z: 5.0 },
+        scale: 1.0,
+        style: 'archive',
+        principle: '所有檔案遵循統一命名規則：[案件代碼]_[YYYYMMDD]_[家屋]_[文件名稱]_v[版次]，讓 AI 與未來的自己都能秒找到。',
+        sops: [
+          { id: 'h06_s1', title: 'SOP 1｜案件資料夾建置', desc: '開案即自動建立 01～06 標準子資料夾與權限設定。', evidence: '標準化雲端資料夾連結' },
+          { id: 'h06_s2', title: 'SOP 2｜證據歸檔與結案封存', desc: '結案時將合約、變更單、驗收照、保固書與廠商聯絡表打包存檔。', evidence: '結案封存檢核表' },
+          { id: 'h06_s3', title: 'SOP 3｜SOP 迭代與技能打包', desc: '只要同一個任務做滿 2 次，就把它拆成步驟並打包成 AI Skill。', evidence: '更新後的 SOP 文件與新 Skill 檔案' }
+        ],
+        skills: [
+          { id: 'create-good-skills', priority: 'P0', input: '你的經驗口述或 SOP 筆記', output: '可直接掛載、可重複執行的標準 AI Skill' },
+          { id: 'project-folder-setup', priority: 'P2', input: '新案代碼、業主與案名', output: '標準資料夾結構、命名規範與檢核清單' }
+        ]
+      },
+      {
+        id: 'h07',
+        code: '07',
+        name: '研發與成長',
+        shortName: '07 研發與成長',
+        subtitle: '論文・實驗・考照',
+        icon: 'flask-conical',
+        roofColor: 0x4b6587,
+        wallColor: 0xf3f5f7,
+        accentColor: '#4b6587',
+        pos: { x: -1.4, z: 8.2 },
+        scale: 0.94,
+        style: 'boathouse',
+        principle: '把「學業與證照」當成公司自己的長期研發專案管理，每週固定投入時段，避免被接案完全吞沒。',
+        sops: [
+          { id: 'h07_s1', title: 'SOP 1｜建築師與 12600 乙級備考', desc: '依科目排定每週閱讀與刷題時數，錯誤題目歸檔成筆記。', evidence: '每週讀書進度表＋錯題庫' },
+          { id: 'h07_s2', title: 'SOP 2｜BIM／微氣候工具研發', desc: '將碩論的 Forma–Revit 雙向流程與 App 原型拆成小里程碑，評估轉為內部工具的可能。', evidence: '開發日誌與測試紀錄' }
+        ],
+        skills: [
+          { id: 'exam-study-tracker', priority: 'P2', input: '考科進度與本週可用時間', output: '週讀書計畫、弱點整理與抽考題' },
+          { id: 'bim-rnd-digest', priority: 'P2', input: '論文／API 技術筆記或程式碼片段', output: '開發摘要與可複用模組說明' }
+        ]
+      }
+    ];
+
+    const SAMPLE_SCHEDULE = [
+      { id: 'sch1', date: '12/18', day: '週五', tag: 'P0 技能', tagType: 'p0', title: '整理 create-good-skills 訪談提示模板' },
+      { id: 'sch2', date: '12/20', day: '週日', tag: '內容', tagType: 'normal', title: 'Threads「馬克」北歐暖居貼文排程' },
+      { id: 'sch3', date: '12/22', day: '週二', tag: '研發', tagType: 'normal', title: '12600 乙級術科＆建築師考科週檢核' },
+      { id: 'sch4', date: '12/24', day: '週四', tag: 'P0 技能', tagType: 'p0', title: '建立報價毛利試算表 CSV 標準欄位' },
+      { id: 'sch5', date: '12/28', day: '週一', tag: '例行', tagType: 'routine', title: '月底對帳・檢視部落進度與資料夾歸檔' }
+    ];
+
+    // Flatten lookup helpers
+    const TOTAL_SOPS = TRIBE_DATA.reduce((sum, h) => sum + h.sops.length, 0);
+    const ALL_SKILLS = TRIBE_DATA.flatMap(h => h.skills.map(s => ({ ...s, houseId: h.id, houseCode: h.code, houseName: h.name })));
+    const TOTAL_P0 = ALL_SKILLS.filter(s => s.priority === 'P0').length;
+
+    // =========================================================================
+    // 2. STATE & PERSISTENCE (Safe localStorage wrapper)
+    // =========================================================================
+    const STORAGE_KEY = 'design_tribe_state_v1';
+    let state = {
+      checkedSops: {},
+      checkedSchedule: {},
+      selectedHouseId: null,
+      drawerMode: 'house', // 'house' | 'skills'
+      skillFilter: 'ALL',
+      searchQuery: '',
+      reduceMotion: false,
+      lighting: 'morning'
+    };
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') {
+            state.checkedSops = parsed.checkedSops || {};
+            state.checkedSchedule = parsed.checkedSchedule || {};
+          }
+        }
+      } catch (e) { /* Ignore storage issues */ }
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          checkedSops: state.checkedSops,
+          checkedSchedule: state.checkedSchedule
+        }));
+      } catch (e) { /* Ignore storage issues */ }
+    }
+
+    loadState();
+
+    function getHouseStats(house) {
+      const done = house.sops.filter(s => !!state.checkedSops[s.id]).length;
+      const total = house.sops.length;
+      return { done, total, remaining: total - done, completed: done === total && total > 0 };
+    }
+
+    function getGlobalStats() {
+      const doneSops = TRIBE_DATA.reduce((sum, h) => sum + getHouseStats(h).done, 0);
+      const badges = TRIBE_DATA.filter(h => getHouseStats(h).completed).length;
+      const xp = doneSops * 15 + badges * 30;
+      const level = Math.floor(xp / 100) + 1;
+      const xpInLevel = xp % 100;
+      const pct = TOTAL_SOPS ? Math.round((doneSops / TOTAL_SOPS) * 100) : 0;
+      return { doneSops, totalSops: TOTAL_SOPS, remaining: TOTAL_SOPS - doneSops, badges, xp, level, xpInLevel, pct };
+    }
+
+    // =========================================================================
+    // 3. THREE.JS LOW-POLY VILLAGE SCENE
+    // =========================================================================
+    let scene, camera, renderer;
+    let ambientLight, sunLight, hemiLight, campfireLights = [];
+    let houseGroups = {};
+    let houseInteractables = [];
+    let labelElements = {};
+    let waterMesh, cloudGroup, lanternMeshes = [];
+    let clock = new THREE.Clock();
+
+    // Smooth camera orbit state
+    const camTarget = new THREE.Vector3(-2.1, 0.4, 0.8);
+    const camGoalTarget = new THREE.Vector3(-2.1, 0.4, 0.8);
+    let camTheta = -0.35; // horizontal angle
+    let camPhi = 0.82;    // vertical polar angle
+    let camRadius = 32;
+    let camGoalTheta = -0.35;
+    let camGoalPhi = 0.82;
+    let camGoalRadius = 32;
+
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    let isDragging = false;
+    let dragMoved = false;
+    let lastX = 0, lastY = 0;
+    let hoveredHouseId = null;
+
+    function initThree() {
+      const container = document.getElementById('canvas-container');
+      scene = new THREE.Scene();
+      scene.background = new THREE.Color(0xcde4cf);
+      scene.fog = new THREE.FogExp2(0xcde4cf, 0.0155);
+
+      camera = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.1, 160);
+      updateCameraImmediate();
+
+      renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.outputEncoding = THREE.sRGBEncoding;
+      container.appendChild(renderer.domElement);
+
+      // Lights
+      hemiLight = new THREE.HemisphereLight(0xfffcf2, 0x6ea06e, 0.78);
+      scene.add(hemiLight);
+
+      ambientLight = new THREE.AmbientLight(0xffffff, 0.25);
+      scene.add(ambientLight);
+
+      sunLight = new THREE.DirectionalLight(0xfff1d6, 0.98);
+      sunLight.position.set(16, 28, 18);
+      sunLight.castShadow = true;
+      sunLight.shadow.mapSize.width = 2048;
+      sunLight.shadow.mapSize.height = 2048;
+      sunLight.shadow.camera.near = 5;
+      sunLight.shadow.camera.far = 75;
+      const d = 22;
+      sunLight.shadow.camera.left = -d;
+      sunLight.shadow.camera.right = d;
+      sunLight.shadow.camera.top = d;
+      sunLight.shadow.camera.bottom = -d;
+      sunLight.shadow.bias = -0.0005;
+      scene.add(sunLight);
+
+      buildTerrainAndRiver();
+      buildBridgesAndPaths();
+      buildHouses();
+      buildForestAndProps();
+      buildClouds();
+      buildFloatingLabels();
+
+      applyLighting(state.lighting);
+
+      // Events
+      window.addEventListener('resize', onResize);
+      const dom = renderer.domElement;
+      dom.addEventListener('pointerdown', onPointerDown);
+      window.addEventListener('pointermove', onPointerMove);
+      window.addEventListener('pointerup', onPointerUp);
+      dom.addEventListener('wheel', onWheel, { passive: false });
+      dom.addEventListener('touchstart', onTouchStart, { passive: false });
+      dom.addEventListener('touchmove', onTouchMove, { passive: false });
+      dom.addEventListener('touchend', onTouchEnd);
+
+      animate();
+    }
+
+    function mat(color, opts = {}) {
+      return new THREE.MeshStandardMaterial({
+        color,
+        roughness: opts.roughness !== undefined ? opts.roughness : 0.85,
+        metalness: opts.metalness !== undefined ? opts.metalness : 0.04,
+        flatShading: true,
+        transparent: !!opts.transparent,
+        opacity: opts.opacity !== undefined ? opts.opacity : 1,
+        emissive: opts.emissive || 0x000000,
+        emissiveIntensity: opts.emissiveIntensity || 0
+      });
+    }
+
+    function buildTerrainAndRiver() {
+      // Main meadow ground
+      const groundGeo = new THREE.CylinderGeometry(36, 40, 2.2, 32);
+      const ground = new THREE.Mesh(groundGeo, mat(0x7fad74, { roughness: 0.95 }));
+      ground.position.y = -1.1;
+      ground.receiveShadow = true;
+      scene.add(ground);
+
+      // Slightly darker inner grass meadow mounds
+      const moundPositions = [
+        [-14, -10, 6.5, 0.7], [14, -11, 7, 0.85],
+        [-15, 9, 6, 0.65], [14, 10, 6.5, 0.75],
+        [0, -14, 7.5, 0.7]
+      ];
+      moundPositions.forEach(([x, z, r, h]) => {
+        const m = new THREE.Mesh(new THREE.ConeGeometry(r, h * 2.2, 9), mat(0x6e9d63));
+        m.position.set(x, h * 0.1 - 0.1, z);
+        m.receiveShadow = true;
+        scene.add(m);
+      });
+
+      // Winding turquoise river path
+      const riverPoints = [
+        new THREE.Vector3(2.2, 0.02, -30),
+        new THREE.Vector3(1.8, 0.02, -16),
+        new THREE.Vector3(3.2, 0.02, -7.5),
+        new THREE.Vector3(2.6, 0.02, -1.5),
+        new THREE.Vector3(-1.8, 0.02, 2.8),
+        new THREE.Vector3(-3.0, 0.02, 8.2),
+        new THREE.Vector3(-5.8, 0.02, 16),
+        new THREE.Vector3(-8.2, 0.02, 30)
+      ];
+      const curve = new THREE.CatmullRomCurve3(riverPoints);
+
+      // Sandy riverbed bank ribbon
+      buildRibbon(curve, 3.8, -0.01, 0xd8c7a3, 80);
+      // Turquoise river surface ribbon
+      waterMesh = buildRibbon(curve, 2.55, 0.05, 0x49adc4, 80, { roughness: 0.25, metalness: 0.12, transparent: true, opacity: 0.92 });
+
+      // Central cozy pond near 00 頭目家
+      const pondBank = new THREE.Mesh(new THREE.CylinderGeometry(3.1, 3.3, 0.16, 14), mat(0xe3d5b8));
+      pondBank.position.set(-1.3, -0.04, 3.1);
+      pondBank.receiveShadow = true;
+      scene.add(pondBank);
+
+      const pondWater = new THREE.Mesh(new THREE.CylinderGeometry(2.55, 2.6, 0.12, 14), mat(0x45a7be, { roughness: 0.22, transparent: true, opacity: 0.95 }));
+      pondWater.position.set(-1.3, 0.01, 3.1);
+      pondWater.receiveShadow = true;
+      scene.add(pondWater);
+
+      // Lily pads
+      const padMat = mat(0x63a668);
+      [[-1.8, 3.5, 0.34], [-0.5, 2.6, 0.26], [-2.1, 2.3, 0.22], [-0.4, 3.9, 0.28]].forEach(([x, z, r]) => {
+        const pad = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.04, 8), padMat);
+        pad.position.set(x, 0.09, z);
+        scene.add(pad);
+      });
+    }
+
+    function buildRibbon(curve, width, yOffset, color, segments, matOpts = {}) {
+      const points = curve.getPoints(segments);
+      const positions = [];
+      const indices = [];
+      for (let i = 0; i <= segments; i++) {
+        const p = points[i];
+        const t = curve.getTangent(i / segments);
+        const normal = new THREE.Vector3(-t.z, 0, t.x).normalize();
+        const left = p.clone().addScaledVector(normal, width / 2);
+        const right = p.clone().addScaledVector(normal, -width / 2);
+        positions.push(left.x, yOffset, left.z, right.x, yOffset, right.z);
+        if (i < segments) {
+          const a = i * 2, b = i * 2 + 1, c = i * 2 + 2, d = i * 2 + 3;
+          indices.push(a, b, c, b, d, c);
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      const mesh = new THREE.Mesh(geo, mat(color, matOpts));
+      mesh.receiveShadow = true;
+      scene.add(mesh);
+      return mesh;
+    }
+
+    function buildBridge(x, z, rotY, length = 3.8) {
+      const g = new THREE.Group();
+      const woodMat = mat(0xb88655);
+      const postMat = mat(0x7c5333);
+      for (let i = -3; i <= 3; i++) {
+        const archY = Math.cos((i / 4) * 1.1) * 0.28 + 0.14;
+        const plank = new THREE.Mesh(new THREE.BoxGeometry(length / 7 - 0.04, 0.1, 1.35), woodMat);
+        plank.position.set((i * length) / 7, archY, 0);
+        plank.castShadow = true;
+        plank.receiveShadow = true;
+        g.add(plank);
+      }
+      [-0.6, 0.6].forEach(zSide => {
+        [-1.35, 0, 1.35].forEach(xPost => {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.72, 0.12), postMat);
+          post.position.set(xPost, 0.48, zSide);
+          post.castShadow = true;
+          g.add(post);
+        });
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(length - 0.3, 0.09, 0.09), postMat);
+        rail.position.set(0, 0.78, zSide);
+        rail.castShadow = true;
+        g.add(rail);
+      });
+      g.position.set(x, 0, z);
+      g.rotation.y = rotY;
+      scene.add(g);
+    }
+
+    function buildPathDots(from, to) {
+      const dist = Math.hypot(to.x - from.x, to.z - from.z);
+      const steps = Math.max(4, Math.floor(dist * 1.05));
+      const stoneMat = mat(0xe3d6bd, { roughness: 0.92 });
+      for (let i = 1; i < steps; i++) {
+        const t = i / steps;
+        const x = from.x + (to.x - from.x) * t + (Math.sin(t * Math.PI * 2) * 0.22);
+        const z = from.z + (to.z - from.z) * t;
+        const stone = new THREE.Mesh(new THREE.CylinderGeometry(0.32 + (i % 2) * 0.08, 0.36, 0.06, 7), stoneMat);
+        stone.position.set(x, 0.03, z);
+        stone.receiveShadow = true;
+        scene.add(stone);
+      }
+    }
+
+    function buildBridgesAndPaths() {
+      // Two arched wooden bridges crossing the river
+      buildBridge(2.7, -3.5, 0.22, 3.6);
+      buildBridge(-1.2, 5.2, -0.62, 3.8);
+
+      // Stepping-stone paths linking 00 頭目家 to surrounding houses
+      const center = TRIBE_DATA[0].pos;
+      TRIBE_DATA.slice(1).forEach(h => {
+        buildPathDots(center, h.pos);
+      });
+    }
+
+    function createYardFence(radius, color = 0x8f6b48) {
+      const g = new THREE.Group();
+      const postMat = mat(color);
+      const railMat = mat(0xb89268);
+      const segments = 12;
+      for (let i = 0; i < segments; i++) {
+        // Leave a doorway gap facing roughly center
+        if (i === 0) continue;
+        const a1 = (i / segments) * Math.PI * 2;
+        const a2 = ((i + 1) / segments) * Math.PI * 2;
+        const x1 = Math.cos(a1) * radius, z1 = Math.sin(a1) * radius;
+        const x2 = Math.cos(a2) * radius, z2 = Math.sin(a2) * radius;
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.55, 6), postMat);
+        post.position.set(x1, 0.27, z1);
+        post.castShadow = true;
+        g.add(post);
+
+        const len = Math.hypot(x2 - x1, z2 - z1);
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(len, 0.06, 0.06), railMat);
+        rail.position.set((x1 + x2) / 2, 0.36, (z1 + z2) / 2);
+        rail.rotation.y = -Math.atan2(z2 - z1, x2 - x1);
+        g.add(rail);
+      }
+      return g;
+    }
+
+    function buildSingleHouseMesh(h) {
+      const g = new THREE.Group();
+      const s = h.scale || 1;
+
+      // Circular yard pad
+      const yardRadius = h.id === 'h00' ? 2.85 : 2.35;
+      const yard = new THREE.Mesh(
+        new THREE.CylinderGeometry(yardRadius, yardRadius + 0.12, 0.09, 16),
+        mat(h.id === 'h00' ? 0xd9cfa8 : 0xbdd4a8, { roughness: 0.95 })
+      );
+      yard.position.y = 0.04;
+      yard.receiveShadow = true;
+      g.add(yard);
+
+      if (h.id !== 'h07') {
+        const fence = createYardFence(yardRadius - 0.1);
+        // Rotate doorway toward center
+        fence.rotation.y = Math.atan2(-h.pos.z, -h.pos.x);
+        g.add(fence);
+      }
+
+      // House base foundation
+      const foundation = new THREE.Mesh(new THREE.BoxGeometry(2.1 * s, 0.22, 1.8 * s), mat(0xd5cec0));
+      foundation.position.y = 0.18;
+      foundation.castShadow = true;
+      foundation.receiveShadow = true;
+      g.add(foundation);
+
+      // Building walls
+      const wallH = h.style === 'pavilion' ? 1.45 : (h.style === 'warehouse' ? 1.25 : 1.15);
+      const walls = new THREE.Mesh(new THREE.BoxGeometry(1.78 * s, wallH, 1.48 * s), mat(h.wallColor));
+      walls.position.y = 0.28 + wallH / 2;
+      walls.castShadow = true;
+      walls.receiveShadow = true;
+      walls.userData.houseId = h.id;
+      g.add(walls);
+
+      // Roofs per style
+      let roof;
+      if (h.style === 'pavilion') {
+        roof = new THREE.Mesh(new THREE.ConeGeometry(1.72 * s, 1.25, 4), mat(h.roofColor));
+        roof.rotation.y = Math.PI / 4;
+        roof.position.y = 0.28 + wallH + 0.56;
+        // Upper finial cap
+        const cap = new THREE.Mesh(new THREE.ConeGeometry(0.45, 0.4, 4), mat(0xb34f17));
+        cap.rotation.y = Math.PI / 4;
+        cap.position.y = 0.28 + wallH + 1.24;
+        g.add(cap);
+      } else if (h.style === 'studio' || h.style === 'boathouse') {
+        // Nordic pitched gable prism
+        roof = new THREE.Mesh(new THREE.ConeGeometry(1.52 * s, 0.95, 4), mat(h.roofColor));
+        roof.rotation.y = Math.PI / 4;
+        roof.scale.set(1.06, 1, 0.94);
+        roof.position.y = 0.28 + wallH + 0.44;
+      } else {
+        roof = new THREE.Mesh(new THREE.ConeGeometry(1.55 * s, 1.0, 4), mat(h.roofColor));
+        roof.rotation.y = Math.PI / 4;
+        roof.position.y = 0.28 + wallH + 0.46;
+      }
+      roof.castShadow = true;
+      roof.receiveShadow = true;
+      roof.userData.houseId = h.id;
+      g.add(roof);
+
+      // Door
+      const door = new THREE.Mesh(new THREE.BoxGeometry(0.42 * s, 0.68 * s, 0.08), mat(0x7c5333));
+      door.position.set(0, 0.28 + 0.34 * s, 0.75 * s);
+      g.add(door);
+
+      // Glowing warm windows
+      const winMat = mat(0xffe9a8, { emissive: 0xffc864, emissiveIntensity: 0.32, roughness: 0.25 });
+      lanternMeshes.push(winMat);
+      [-0.5, 0.5].forEach(wx => {
+        const win = new THREE.Mesh(new THREE.BoxGeometry(0.32 * s, 0.32 * s, 0.06), winMat);
+        win.position.set(wx * s, 0.28 + wallH * 0.55, 0.75 * s);
+        g.add(win);
+      });
+
+      // Side window
+      const sideWin = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.36 * s, 0.55 * s), winMat);
+      sideWin.position.set(0.9 * s, 0.28 + wallH * 0.55, 0);
+      g.add(sideWin);
+
+      // Charming house-specific props
+      if (h.style === 'cafe') {
+        // Nordic awning
+        const awning = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.1, 0.52), mat(0xe36d5b));
+        awning.position.set(0, 1.05, 1.0);
+        awning.rotation.x = 0.28;
+        awning.castShadow = true;
+        g.add(awning);
+      } else if (h.style === 'workshop') {
+        // Stacked timber planks outside
+        for (let i = 0; i < 3; i++) {
+          const log = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 1.1, 6), mat(0xa67444));
+          log.rotation.z = Math.PI / 2;
+          log.position.set(-1.35, 0.18 + (i === 2 ? 0.18 : 0), 0.75 + (i === 1 ? 0.22 : (i === 2 ? 0.11 : 0)));
+          log.castShadow = true;
+          g.add(log);
+        }
+      } else if (h.style === 'warehouse') {
+        // Material crates
+        const crate = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.45, 0.55), mat(0xc79558));
+        crate.position.set(1.3, 0.28, 0.6);
+        crate.castShadow = true;
+        g.add(crate);
+        const crate2 = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.38, 0.4), mat(0xd8b278));
+        crate2.position.set(1.3, 0.68, 0.6);
+        crate2.castShadow = true;
+        g.add(crate2);
+      } else if (h.style === 'boathouse') {
+        // Wooden dock sticking out toward pond
+        const dock = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.12, 1.25), mat(0xb0804e));
+        dock.position.set(0, 0.14, -1.4);
+        dock.castShadow = true;
+        g.add(dock);
+      } else if (h.style === 'pavilion') {
+        // Warm glow lantern & campfire outside boss house
+        const fireBase = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.32, 0.14, 7), mat(0x706c64));
+        fireBase.position.set(1.9, 0.12, 1.2);
+        g.add(fireBase);
+        const flame = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.38, 5), mat(0xff8c2b, { emissive: 0xff6e1a, emissiveIntensity: 0.9 }));
+        flame.position.set(1.9, 0.32, 1.2);
+        g.add(flame);
+
+        const pt = new THREE.PointLight(0xffa44a, 0.45, 10);
+        pt.position.set(1.9, 0.9, 1.2);
+        g.add(pt);
+        campfireLights.push({ light: pt, baseIntensity: 0.45, flame });
+      }
+
+      // Selection ring (hidden unless selected/hovered)
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(yardRadius + 0.08, yardRadius + 0.28, 32),
+        new THREE.MeshBasicMaterial({ color: 0x1e4d3b, side: THREE.DoubleSide, transparent: true, opacity: 0.0 })
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.08;
+      ring.name = 'selectionRing';
+      g.add(ring);
+
+      // Position & orient roughly toward center
+      g.position.set(h.pos.x, 0, h.pos.z);
+      if (h.id !== 'h00') {
+        const angle = Math.atan2(-h.pos.x, -h.pos.z);
+        g.rotation.y = angle * 0.55;
+      }
+
+      // Invisible generous click hitbox
+      const hitbox = new THREE.Mesh(
+        new THREE.CylinderGeometry(yardRadius * 0.95, yardRadius * 0.95, 3.6, 12),
+        new THREE.MeshBasicMaterial({ visible: false })
+      );
+      hitbox.position.y = 1.6;
+      hitbox.userData.houseId = h.id;
+      g.add(hitbox);
+      houseInteractables.push(hitbox);
+
+      // Anchor height for floating label
+      g.userData = { house: h, labelHeight: (0.28 + wallH + 1.55) * s + (h.id === 'h00' ? 0.65 : 0.25) };
+
+      scene.add(g);
+      houseGroups[h.id] = g;
+    }
+
+    function buildHouses() {
+      TRIBE_DATA.forEach(h => buildSingleHouseMesh(h));
+    }
+
+    function addPineTree(x, z, scale = 1, tint = 0x4f7d55) {
+      const g = new THREE.Group();
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.14 * scale, 0.2 * scale, 0.9 * scale, 6), mat(0x7c5438));
+      trunk.position.y = 0.45 * scale;
+      trunk.castShadow = true;
+      g.add(trunk);
+
+      const foliageMat = mat(tint);
+      const t1 = new THREE.Mesh(new THREE.ConeGeometry(1.05 * scale, 1.55 * scale, 6), foliageMat);
+      t1.position.y = 1.35 * scale;
+      t1.castShadow = true;
+      g.add(t1);
+
+      const t2 = new THREE.Mesh(new THREE.ConeGeometry(0.78 * scale, 1.35 * scale, 6), foliageMat);
+      t2.position.y = 2.25 * scale;
+      t2.castShadow = true;
+      g.add(t2);
+
+      g.position.set(x, 0, z);
+      g.rotation.y = (x * 1.7 + z * 2.3) % (Math.PI * 2);
+      scene.add(g);
+    }
+
+    function addRoundTree(x, z, scale = 1, tint = 0x6ea662) {
+      const g = new THREE.Group();
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.12 * scale, 0.17 * scale, 0.85 * scale, 6), mat(0x8a6142));
+      trunk.position.y = 0.42 * scale;
+      trunk.castShadow = true;
+      g.add(trunk);
+
+      const crown = new THREE.Mesh(new THREE.DodecahedronGeometry(0.85 * scale, 0), mat(tint));
+      crown.position.y = 1.35 * scale;
+      crown.castShadow = true;
+      g.add(crown);
+
+      g.position.set(x, 0, z);
+      scene.add(g);
+    }
+
+    function buildForestAndProps() {
+      // Deterministic ring of cozy low-poly pine & round trees around village
+      const greens = [0x4c7a52, 0x5d8d5b, 0x3f6e49, 0x6d9c61, 0x558454];
+      for (let i = 0; i < 48; i++) {
+        const angle = (i / 48) * Math.PI * 2 + Math.sin(i * 3.1) * 0.12;
+        const r = 13.5 + (i % 4) * 2.7 + Math.cos(i * 1.9) * 1.4;
+        const x = Math.cos(angle) * r;
+        const z = Math.sin(angle) * r;
+        // Skip river corridor roughly
+        if (Math.abs(x - 1.5) < 2.3 && z < -10) continue;
+        if (Math.abs(x + 6.5) < 2.6 && z > 10) continue;
+
+        const scale = 0.85 + ((i * 7) % 5) * 0.14;
+        const color = greens[i % greens.length];
+        if (i % 3 === 0) addRoundTree(x, z, scale, color);
+        else addPineTree(x, z, scale, color);
+      }
+
+      // Inner accent bushes/trees near houses (well outside labels)
+      [[-9.5, 2.2, 0.72], [3.5, -10.5, 0.88], [11.4, 4.1, 0.75], [-3.2, -11.4, 0.8], [9.5, -4.5, 0.78]].forEach(([x, z, s], idx) => {
+        addRoundTree(x, z, s, greens[(idx + 2) % greens.length]);
+      });
+
+      // Scattered low-poly rocks
+      const rockMat = mat(0x9a9c95);
+      [[-3.5, 1.2, 0.35], [4.2, 2.4, 0.4], [-8.0, 8.2, 0.55], [9.8, 3.2, 0.42], [1.8, -10.8, 0.48]].forEach(([x, z, s]) => {
+        const r = new THREE.Mesh(new THREE.DodecahedronGeometry(s, 0), rockMat);
+        r.scale.set(1.2, 0.75, 1.0);
+        r.position.set(x, s * 0.35, z);
+        r.castShadow = true;
+        scene.add(r);
+      });
+    }
+
+    function buildClouds() {
+      cloudGroup = new THREE.Group();
+      const cloudMat = mat(0xffffff, { transparent: true, opacity: 0.78, roughness: 1 });
+      const cloudSpots = [[-14, 13, -12], [12, 14, -15], [16, 12.5, 8], [-15, 13.5, 10]];
+      cloudSpots.forEach(([x, y, z], i) => {
+        const c = new THREE.Group();
+        const b1 = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.7, 1.6), cloudMat);
+        const b2 = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.85, 1.2), cloudMat);
+        b2.position.set(0.3, 0.55, 0);
+        c.add(b1, b2);
+        c.position.set(x, y, z);
+        c.userData = { speed: 0.08 + i * 0.02 };
+        cloudGroup.add(c);
+      });
+      scene.add(cloudGroup);
+    }
+
+    function applyLighting(mode) {
+      state.lighting = mode;
+      if (mode === 'morning') {
+        scene.background = new THREE.Color(0xcde4cf);
+        scene.fog.color = new THREE.Color(0xcde4cf);
+        sunLight.color.setHex(0xfff4df);
+        sunLight.intensity = 0.78;
+        sunLight.position.set(16, 28, 18);
+        hemiLight.intensity = 0.52;
+        ambientLight.intensity = 0.14;
+        lanternMeshes.forEach(m => { m.emissiveIntensity = 0.28; });
+        campfireLights.forEach(c => { c.baseIntensity = 0.4; });
+      } else if (mode === 'sunset') {
+        scene.background = new THREE.Color(0xf2d1b3);
+        scene.fog.color = new THREE.Color(0xf2d1b3);
+        sunLight.color.setHex(0xffb36b);
+        sunLight.intensity = 1.08;
+        sunLight.position.set(-22, 14, 16);
+        hemiLight.intensity = 0.58;
+        ambientLight.intensity = 0.22;
+        lanternMeshes.forEach(m => { m.emissiveIntensity = 0.75; });
+        campfireLights.forEach(c => { c.baseIntensity = 1.1; });
+      } else {
+        scene.background = new THREE.Color(0x1f2f38);
+        scene.fog.color = new THREE.Color(0x1f2f38);
+        sunLight.color.setHex(0x7ca2c9);
+        sunLight.intensity = 0.42;
+        sunLight.position.set(12, 24, -14);
+        hemiLight.intensity = 0.28;
+        ambientLight.intensity = 0.16;
+        lanternMeshes.forEach(m => { m.emissiveIntensity = 1.6; });
+        campfireLights.forEach(c => { c.baseIntensity = 2.4; });
+      }
+    }
+
+    // =========================================================================
+    // 4. FLOATING 3D LABELS
+    // =========================================================================
+    function buildFloatingLabels() {
+      const layer = document.getElementById('labels-layer');
+      layer.innerHTML = '';
+      TRIBE_DATA.forEach(h => {
+        const el = document.createElement('div');
+        el.className = 'house-label';
+        el.dataset.houseId = h.id;
+        el.addEventListener('click', (e) => {
+          e.stopPropagation();
+          selectHouse(h.id);
+        });
+        layer.appendChild(el);
+        labelElements[h.id] = el;
+      });
+      updateFloatingLabelsText();
+    }
+
+    function updateFloatingLabelsText() {
+      const q = state.searchQuery.trim().toLowerCase();
+      TRIBE_DATA.forEach(h => {
+        const el = labelElements[h.id];
+        if (!el) return;
+        const st = getHouseStats(h);
+        const matches = !q || houseMatchesQuery(h, q);
+        el.classList.toggle('dimmed', !matches);
+        el.classList.toggle('active', state.selectedHouseId === h.id && state.drawerMode === 'house');
+
+        const badgeClass = st.completed ? 'house-label-badge done' : 'house-label-badge';
+        const badgeText = st.completed ? '✓' : st.remaining;
+        el.innerHTML = `
+          <div>
+            <div class="text-[11px] font-bold text-[#1e2d25] leading-tight">${h.shortName}</div>
+            <div class="label-sub text-[10px] text-[#6d7670] leading-tight">${h.subtitle}</div>
+          </div>
+          <span class="${badgeClass}" title="${st.completed ? '已完成全部 SOP' : '待完成 SOP 關卡'}">${badgeText}</span>
+        `;
+      });
+    }
+
+    function projectLabels() {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const v = new THREE.Vector3();
+      TRIBE_DATA.forEach(house => {
+        const grp = houseGroups[house.id];
+        const el = labelElements[house.id];
+        if (!grp || !el) return;
+        v.set(grp.position.x, grp.userData.labelHeight, grp.position.z);
+        v.project(camera);
+        if (v.z > 1) {
+          el.style.display = 'none';
+          return;
+        }
+        el.style.display = 'flex';
+        const sx = (v.x * 0.5 + 0.5) * w;
+        const sy = (-v.y * 0.5 + 0.5) * h;
+        el.style.left = `${sx}px`;
+        el.style.top = `${sy}px`;
+      });
+    }
+
+    // =========================================================================
+    // 5. CAMERA & POINTER INTERACTION
+    // =========================================================================
+    function updateCameraImmediate() {
+      const x = camTarget.x + camRadius * Math.sin(camPhi) * Math.sin(camTheta);
+      const y = camTarget.y + camRadius * Math.cos(camPhi);
+      const z = camTarget.z + camRadius * Math.sin(camPhi) * Math.cos(camTheta);
+      camera.position.set(x, y, z);
+      camera.lookAt(camTarget);
+    }
+
+    function focusOverview() {
+      camGoalTarget.set(-2.1, 0.4, 0.8);
+      camGoalTheta = -0.35;
+      camGoalPhi = 0.82;
+      camGoalRadius = 32;
+    }
+
+    function focusHouse(houseId) {
+      const grp = houseGroups[houseId];
+      if (!grp) return;
+      camGoalTarget.set(grp.position.x, 0.85, grp.position.z);
+      camGoalRadius = houseId === 'h00' ? 11.5 : 10.5;
+      camGoalPhi = 0.96;
+    }
+
+    function onResize() {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    }
+
+    function onPointerDown(e) {
+      if (e.button !== 0) return;
+      isDragging = true;
+      dragMoved = false;
+      lastX = e.clientX;
+      lastY = e.clientY;
+    }
+
+    function onPointerMove(e) {
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+      if (isDragging) {
+        const dx = e.clientX - lastX;
+        const dy = e.clientY - lastY;
+        if (Math.hypot(dx, dy) > 3) dragMoved = true;
+        camGoalTheta -= dx * 0.0075;
+        camGoalPhi = Math.max(0.38, Math.min(1.36, camGoalPhi - dy * 0.006));
+        lastX = e.clientX;
+        lastY = e.clientY;
+      } else {
+        // Hover raycast
+        raycaster.setFromCamera(pointer, camera);
+        const hits = raycaster.intersectObjects(houseInteractables, false);
+        const nextHover = hits.length ? hits[0].object.userData.houseId : null;
+        if (nextHover !== hoveredHouseId) {
+          hoveredHouseId = nextHover;
+          renderer.domElement.style.cursor = hoveredHouseId ? 'pointer' : 'grab';
+        }
+      }
+    }
+
+    function onPointerUp(e) {
+      if (!isDragging) return;
+      isDragging = false;
+      if (!dragMoved && e.target === renderer.domElement) {
+        raycaster.setFromCamera(pointer, camera);
+        const hits = raycaster.intersectObjects(houseInteractables, false);
+        if (hits.length) {
+          selectHouse(hits[0].object.userData.houseId);
+        }
+      }
+    }
+
+    function onWheel(e) {
+      e.preventDefault();
+      camGoalRadius = Math.max(7.5, Math.min(36, camGoalRadius + e.deltaY * 0.015));
+    }
+
+    // Touch pinch/drag support
+    let lastPinchDist = null;
+    function onTouchStart(e) {
+      if (e.touches.length === 1) {
+        isDragging = true;
+        dragMoved = false;
+        lastX = e.touches[0].clientX;
+        lastY = e.touches[0].clientY;
+      } else if (e.touches.length === 2) {
+        isDragging = false;
+        lastPinchDist = Math.hypot(
+          e.touches[0].clientX - e.touches[1].clientX,
+          e.touches[0].clientY - e.touches[1].clientY
+        );
+      }
+    }
+    function onTouchMove(e) {
+      if (e.touches.length === 1 && isDragging) {
+        e.preventDefault();
+        const dx = e.touches[0].clientX - lastX;
+        const dy = e.touches[0].clientY - lastY;
+        if (Math.hypot(dx, dy) > 4) dragMoved = true;
+        camGoalTheta -= dx * 0.008;
+        camGoalPhi = Math.max(0.4, Math.min(1.36, camGoalPhi - dy * 0.006));
+        lastX = e.touches[0].clientX;
+        lastY = e.touches[0].clientY;
+      } else if (e.touches.length === 2 && lastPinchDist !== null) {
+        e.preventDefault();
+        const d = Math.hypot(
+          e.touches[0].clientX - e.touches[1].clientX,
+          e.touches[0].clientY - e.touches[1].clientY
+        );
+        camGoalRadius = Math.max(8, Math.min(36, camGoalRadius + (lastPinchDist - d) * 0.05));
+        lastPinchDist = d;
+      }
+    }
+    function onTouchEnd() {
+      isDragging = false;
+      lastPinchDist = null;
+    }
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const t = clock.getElapsedTime();
+      const lerpAmt = state.reduceMotion ? 1 : 0.085;
+
+      camTarget.lerp(camGoalTarget, lerpAmt);
+      camTheta += (camGoalTheta - camTheta) * lerpAmt;
+      camPhi += (camGoalPhi - camPhi) * lerpAmt;
+      camRadius += (camGoalRadius - camRadius) * lerpAmt;
+      updateCameraImmediate();
+
+      // Gentle alive animations
+      if (!state.reduceMotion) {
+        if (waterMesh) {
+          waterMesh.position.y = Math.sin(t * 1.4) * 0.018;
+        }
+        if (cloudGroup) {
+          cloudGroup.children.forEach(c => {
+            c.position.x += c.userData.speed * 0.015;
+            if (c.position.x > 22) c.position.x = -22;
+          });
+        }
+        campfireLights.forEach(c => {
+          c.light.intensity = c.baseIntensity + Math.sin(t * 9) * 0.12;
+          c.flame.scale.y = 0.92 + Math.sin(t * 12) * 0.14;
+        });
+      }
+
+      // Highlight selected / hovered rings
+      TRIBE_DATA.forEach(h => {
+        const grp = houseGroups[h.id];
+        const ring = grp.getObjectByName('selectionRing');
+        const isSelected = state.selectedHouseId === h.id && state.drawerMode === 'house';
+        const isHover = hoveredHouseId === h.id;
+        if (ring) {
+          const targetOp = isSelected ? 0.78 : (isHover ? 0.45 : 0);
+          ring.material.opacity += (targetOp - ring.material.opacity) * 0.16;
+          ring.material.color.setHex(isSelected ? 0x1e4d3b : 0xc46e2f);
+        }
+      });
+
+      projectLabels();
+      renderer.render(scene, camera);
+    }
+
+    // =========================================================================
+    // 6. UI RENDERING (Sidebar, Drawer, Skills Roster, Gamification)
+    // =========================================================================
+    function houseMatchesQuery(h, q) {
+      if (!q) return true;
+      const hay = [
+        h.code, h.name, h.subtitle, h.principle,
+        ...h.sops.map(s => `${s.title} ${s.desc} ${s.evidence}`),
+        ...h.skills.map(sk => `${sk.id} ${sk.input} ${sk.output} ${sk.priority}`)
+      ].join(' ').toLowerCase();
+      return hay.includes(q);
+    }
+
+    function renderSidebar() {
+      const container = document.getElementById('house-list');
+      const q = state.searchQuery.trim().toLowerCase();
+      const filtered = TRIBE_DATA.filter(h => houseMatchesQuery(h, q));
+
+      if (!filtered.length) {
+        container.innerHTML = `<div class="p-4 text-center text-xs text-[#7c7467]">找不到符合「${escapeHtml(state.searchQuery)}」的家屋或技能</div>`;
+        return;
+      }
+
+      container.innerHTML = filtered.map(h => {
+        const st = getHouseStats(h);
+        const active = state.selectedHouseId === h.id && state.drawerMode === 'house';
+        const activeCls = active
+          ? 'bg-[#1e4d3b] text-[#faf6ee] border-[#1e4d3b] shadow-sm'
+          : 'bg-white/75 hover:bg-white text-[#252b27] border-[#e6decb]';
+        const subCls = active ? 'text-[#cde3d8]' : 'text-[#6c756f]';
+        const badgeCls = st.completed
+          ? (active ? 'bg-[#a7f0cb] text-[#173e2f]' : 'bg-[#1e4d3b] text-white')
+          : (active ? 'bg-[#faf6ee] text-[#1e4d3b]' : 'bg-[#efe6d6] text-[#5e5648]');
+
+        return `
+          <button data-select-house="${h.id}" class="w-full text-left px-2.5 py-2 rounded-xl border transition flex items-center justify-between gap-2 ${activeCls}">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <div class="w-7 h-7 rounded-lg flex items-center justify-center shrink-0" style="background:${active ? 'rgba(255,255,255,0.16)' : h.accentColor + '1f'}; color:${active ? '#faf6ee' : h.accentColor}">
+                <i data-lucide="${h.icon}" class="w-3.5 h-3.5"></i>
+              </div>
+              <div class="min-w-0">
+                <div class="text-xs font-bold truncate">${h.shortName}</div>
+                <div class="text-[10px] truncate ${subCls}">${h.subtitle}</div>
+              </div>
+            </div>
+            <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full shrink-0 ${badgeCls}">${st.completed ? '家徽' : `${st.done}/${st.total}`}</span>
+          </button>
+        `;
+      }).join('');
+
+      container.querySelectorAll('[data-select-house]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          selectHouse(btn.dataset.selectHouse);
+          if (window.innerWidth < 768) toggleMobileSidebar(false);
+        });
+      });
+
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function renderGamification() {
+      const g = getGlobalStats();
+      const titles = ['部落開拓者', '流程架構師', '一人公司頭目', 'AI 協作領袖'];
+      const title = titles[Math.min(titles.length - 1, g.level - 1)];
+      document.getElementById('gamify-level').textContent = `Lv.${g.level} ${title}`;
+      document.getElementById('gamify-xp').textContent = `${g.xp} XP`;
+      document.getElementById('gamify-bar').style.width = `${g.xpInLevel}%`;
+      document.getElementById('gamify-badges').textContent = `${g.badges} / 8 家徽`;
+      document.getElementById('gamify-sop-count').textContent = `${g.doneSops} / ${g.totalSops} 關卡`;
+    }
+
+    function priorityBadge(p) {
+      if (p === 'P0') return `<span class="px-1.5 py-0.5 rounded bg-[#1e4d3b] text-white text-[10px] font-bold">P0 立刻做</span>`;
+      if (p === 'P1') return `<span class="px-1.5 py-0.5 rounded bg-[#c46e2f] text-white text-[10px] font-bold">P1 接案補</span>`;
+      return `<span class="px-1.5 py-0.5 rounded bg-[#5e756b] text-white text-[10px] font-bold">P2 進階</span>`;
+    }
+
+    function selectHouse(houseId) {
+      state.selectedHouseId = houseId;
+      state.drawerMode = 'house';
+      document.getElementById('intro-card').classList.add('opacity-0', 'pointer-events-none');
+      document.getElementById('detail-drawer').classList.remove('closed');
+      focusHouse(houseId);
+      renderSidebar();
+      renderDrawer();
+      updateFloatingLabelsText();
+    }
+
+    function openSkillsOverview() {
+      state.drawerMode = 'skills';
+      document.getElementById('intro-card').classList.add('opacity-0', 'pointer-events-none');
+      document.getElementById('detail-drawer').classList.remove('closed');
+      renderSidebar();
+      renderDrawer();
+      updateFloatingLabelsText();
+    }
+
+    function closeDrawer() {
+      state.selectedHouseId = null;
+      document.getElementById('detail-drawer').classList.add('closed');
+      document.getElementById('intro-card').classList.remove('opacity-0', 'pointer-events-none');
+      focusOverview();
+      renderSidebar();
+      updateFloatingLabelsText();
+    }
+
+    function renderDrawer() {
+      const kicker = document.getElementById('drawer-kicker');
+      const title = document.getElementById('drawer-title');
+      const subtitle = document.getElementById('drawer-subtitle');
+      const body = document.getElementById('drawer-body');
+
+      if (state.drawerMode === 'skills') {
+        kicker.textContent = 'AI SKILL ROSTER';
+        title.textContent = `AI 技能總覽（共 ${ALL_SKILLS.length} 項）`;
+        subtitle.textContent = `先完成 ${TOTAL_P0} 個 P0 核心技能，就能跑起整間一人設計公司的基本盤。`;
+
+        const filteredSkills = state.skillFilter === 'ALL'
+          ? ALL_SKILLS
+          : ALL_SKILLS.filter(s => s.priority === state.skillFilter);
+
+        body.innerHTML = `
+          <div class="flex items-center gap-1.5 flex-wrap">
+            ${['ALL', 'P0', 'P1', 'P2'].map(f => {
+              const active = state.skillFilter === f;
+              return `<button data-skill-filter="${f}" class="px-2.5 py-1 rounded-lg text-xs font-bold border transition ${active ? 'bg-[#1e4d3b] text-white border-[#1e4d3b]' : 'bg-white text-[#535c56] border-[#d8cebb] hover:bg-[#f1eade]'}">${f === 'ALL' ? `全部 (${ALL_SKILLS.length})` : `${f} (${ALL_SKILLS.filter(s => s.priority === f).length})`}</button>`;
+            }).join('')}
+          </div>
+          <div class="space-y-2.5">
+            ${filteredSkills.map(sk => `
+              <div class="p-3 rounded-xl bg-white/90 border border-[#e3dac7] shadow-sm hover:border-[#1e4d3b]/50 transition">
+                <div class="flex items-center justify-between gap-2 mb-1.5">
+                  <code class="text-xs font-bold text-[#1e4d3b] bg-[#ebf3ee] px-1.5 py-0.5 rounded">${sk.id}</code>
+                  <div class="flex items-center gap-1.5">
+                    ${priorityBadge(sk.priority)}
+                  </div>
+                </div>
+                <div class="text-xs text-[#3b443e] leading-relaxed">
+                  <div><span class="font-semibold text-[#756b5a]">輸入：</span>${sk.input}</div>
+                  <div><span class="font-semibold text-[#756b5a]">產出：</span>${sk.output}</div>
+                </div>
+                <div class="mt-2 pt-2 border-t border-[#efe7d8] flex items-center justify-between">
+                  <button data-jump-house="${sk.houseId}" class="text-[11px] font-semibold text-[#c46e2f] hover:underline flex items-center gap-1">
+                    所屬家屋：${sk.houseCode} ${sk.houseName}
+                    <i data-lucide="arrow-up-right" class="w-3 h-3"></i>
+                  </button>
+                  <button data-copy-skill="${sk.id}" class="text-[11px] font-semibold text-[#1e4d3b] hover:bg-[#ebf3ee] px-2 py-0.5 rounded flex items-center gap-1">
+                    <i data-lucide="copy" class="w-3 h-3"></i> 複製規格
+                  </button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        `;
+
+        body.querySelectorAll('[data-skill-filter]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            state.skillFilter = btn.dataset.skillFilter;
+            renderDrawer();
+          });
+        });
+        body.querySelectorAll('[data-jump-house]').forEach(btn => {
+          btn.addEventListener('click', () => selectHouse(btn.dataset.jumpHouse));
+        });
+        bindCopyButtons(body);
+        if (window.lucide) lucide.createIcons();
+        return;
+      }
+
+      const house = TRIBE_DATA.find(h => h.id === state.selectedHouseId) || TRIBE_DATA[0];
+      const st = getHouseStats(house);
+      kicker.textContent = `${house.code} ${house.name}｜${st.completed ? '🏅 已解鎖家徽' : `完成 ${st.done}/${st.total} 關卡`}`;
+      title.textContent = house.subtitle;
+      subtitle.textContent = `過關原則：${house.principle}`;
+
+      let extraBossHtml = '';
+      if (house.id === 'h00') {
+        const g = getGlobalStats();
+        extraBossHtml = `
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div class="p-2.5 rounded-xl bg-white border border-[#e3dac7]">
+              <div class="text-[10px] text-[#6d7670]">整體進度</div>
+              <div class="text-xl font-extrabold text-[#1e4d3b]">${g.pct}%</div>
+            </div>
+            <div class="p-2.5 rounded-xl bg-white border border-[#e3dac7]">
+              <div class="text-[10px] text-[#6d7670]">未完成關卡</div>
+              <div class="text-xl font-extrabold text-[#c46e2f]">${g.remaining}</div>
+            </div>
+            <div class="p-2.5 rounded-xl bg-white border border-[#e3dac7]">
+              <div class="text-[10px] text-[#6d7670]">P0 核心技能</div>
+              <div class="text-xl font-extrabold text-[#1e4d3b]">${TOTAL_P0}</div>
+            </div>
+            <div class="p-2.5 rounded-xl bg-white border border-[#e3dac7]">
+              <div class="text-[10px] text-[#6d7670]">已解鎖家徽</div>
+              <div class="text-xl font-extrabold text-[#3b7a57]">${g.badges}/8</div>
+            </div>
+          </div>
+
+          <div class="p-3.5 rounded-xl bg-white/90 border border-[#e3dac7]">
+            <div class="flex items-center justify-between mb-2">
+              <div class="text-xs font-bold text-[#1e2d25] flex items-center gap-1.5">
+                <i data-lucide="calendar-days" class="w-3.5 h-3.5 text-[#1e4d3b]"></i>
+                未來兩週示範排程（原型互動）
+              </div>
+              <span class="text-[10px] text-[#756b5a]">可勾選</span>
+            </div>
+            <div class="space-y-1.5">
+              ${SAMPLE_SCHEDULE.map(item => {
+                const checked = !!state.checkedSchedule[item.id];
+                const tagCls = item.tagType === 'p0' ? 'bg-[#ebf3ee] text-[#1e4d3b]' : (item.tagType === 'routine' ? 'bg-[#f4ece0] text-[#9b5a3c]' : 'bg-[#f2f0eb] text-[#555e58]');
+                return `
+                  <label class="flex items-start gap-2 p-2 rounded-lg border ${checked ? 'border-[#cde3d8] bg-[#f5faf7]' : 'border-[#ece4d5] bg-[#faf7f0]'} cursor-pointer">
+                    <input type="checkbox" data-schedule-id="${item.id}" ${checked ? 'checked' : ''} class="mt-0.5 accent-[#1e4d3b]" />
+                    <div class="min-w-0 flex-1">
+                      <div class="flex items-center gap-1.5 mb-0.5">
+                        <span class="text-[10px] font-bold text-[#1e4d3b]">${item.date} ${item.day}</span>
+                        <span class="text-[10px] font-semibold px-1.5 py-0.2 rounded ${tagCls}">${item.tag}</span>
+                      </div>
+                      <div class="text-xs ${checked ? 'line-through text-[#808882]' : 'text-[#2b332e]'}">${item.title}</div>
+                    </div>
+                  </label>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+      }
+
+      body.innerHTML = `
+        ${extraBossHtml}
+
+        <!-- SOP Checkpoints Section -->
+        <div>
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="text-xs font-bold text-[#1e4d3b] flex items-center gap-1.5">
+              <i data-lucide="clipboard-check" class="w-3.5 h-3.5"></i>
+              SOP 關卡與必留證據
+            </h3>
+            <span class="text-[11px] font-semibold text-[#6d7670]">${st.done} / ${st.total}</span>
+          </div>
+          <div class="space-y-2">
+            ${house.sops.map(sop => {
+              const checked = !!state.checkedSops[sop.id];
+              return `
+                <label class="block p-3 rounded-xl border cursor-pointer transition ${checked ? 'bg-[#eef7f2] border-[#9ecbb3]' : 'bg-white/90 border-[#e3dac7] hover:border-[#1e4d3b]/40'}">
+                  <div class="flex items-start gap-2.5">
+                    <input type="checkbox" data-sop-id="${sop.id}" ${checked ? 'checked' : ''} class="mt-0.5 w-4 h-4 rounded accent-[#1e4d3b] shrink-0" />
+                    <div class="min-w-0 flex-1">
+                      <div class="text-xs font-bold ${checked ? 'text-[#1e4d3b] line-through opacity-80' : 'text-[#1e2d25]'}">${sop.title}</div>
+                      <p class="text-[11px] text-[#555e58] mt-1 leading-relaxed">${sop.desc}</p>
+                      <div class="mt-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#f5efe2] border border-[#e3d7c0] text-[10px] text-[#6a5638]">
+                        <i data-lucide="file-check-2" class="w-3 h-3 text-[#c46e2f]"></i>
+                        <span><strong>必留證據：</strong>${sop.evidence}</span>
+                      </div>
+                    </div>
+                  </div>
+                </label>
+              `;
+            }).join('')}
+          </div>
+        </div>
+
+        <!-- AI Skills Section -->
+        <div>
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="text-xs font-bold text-[#1e4d3b] flex items-center gap-1.5">
+              <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+              本屋 AI 技能清單（${house.skills.length}）
+            </h3>
+            <button id="drawer-all-skills-link" class="text-[11px] font-semibold text-[#c46e2f] hover:underline">查看全部 ${ALL_SKILLS.length} 項</button>
+          </div>
+          <div class="space-y-2">
+            ${house.skills.map(sk => `
+              <div class="p-3 rounded-xl bg-white/90 border border-[#e3dac7]">
+                <div class="flex items-center justify-between gap-2 mb-1.5">
+                  <code class="text-xs font-bold text-[#1e4d3b] bg-[#ebf3ee] px-1.5 py-0.5 rounded">${sk.id}</code>
+                  ${priorityBadge(sk.priority)}
+                </div>
+                <div class="text-[11px] text-[#454f49] leading-relaxed space-y-0.5">
+                  <div><span class="font-semibold text-[#756b5a]">輸入：</span>${sk.input}</div>
+                  <div><span class="font-semibold text-[#756b5a]">產出：</span>${sk.output}</div>
+                </div>
+                <div class="mt-2 pt-1.5 border-t border-[#efe7d8] flex justify-end">
+                  <button data-copy-skill="${sk.id}" class="text-[11px] font-semibold text-[#1e4d3b] hover:bg-[#ebf3ee] px-2 py-0.5 rounded flex items-center gap-1">
+                    <i data-lucide="copy" class="w-3 h-3"></i> 複製 Skill 規格
+                  </button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
+
+      // Bind SOP checkboxes
+      body.querySelectorAll('[data-sop-id]').forEach(cb => {
+        cb.addEventListener('change', () => {
+          const prevBadge = getHouseStats(house).completed;
+          state.checkedSops[cb.dataset.sopId] = cb.checked;
+          saveState();
+          renderGamification();
+          renderSidebar();
+          updateFloatingLabelsText();
+          renderDrawer();
+          const nowBadge = getHouseStats(house).completed;
+          if (!prevBadge && nowBadge) {
+            showToast(`🏅 解鎖「${house.shortName}」家徽！（+30 XP）`);
+          } else if (cb.checked) {
+            showToast('已完成關卡並留痕（+15 XP）');
+          }
+        });
+      });
+
+      // Bind schedule checkboxes
+      body.querySelectorAll('[data-schedule-id]').forEach(cb => {
+        cb.addEventListener('change', () => {
+          state.checkedSchedule[cb.dataset.scheduleId] = cb.checked;
+          saveState();
+          renderDrawer();
+        });
+      });
+
+      const allSkillsLink = document.getElementById('drawer-all-skills-link');
+      if (allSkillsLink) allSkillsLink.addEventListener('click', openSkillsOverview);
+
+      bindCopyButtons(body);
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function bindCopyButtons(container) {
+      container.querySelectorAll('[data-copy-skill]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.dataset.copySkill;
+          const sk = ALL_SKILLS.find(s => s.id === id);
+          if (!sk) return;
+          const md = `## Skill: \`${sk.id}\`\n- 所屬家屋：${sk.houseCode} ${sk.houseName}\n- 優先級：${sk.priority}\n- 輸入：${sk.input}\n- 產出：${sk.output}`;
+          copyText(md);
+          showToast(`已複製 ${sk.id} 規格`);
+        });
+      });
+    }
+
+    function copyText(text) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).catch(() => fallbackCopy(text));
+      } else {
+        fallbackCopy(text);
+      }
+    }
+
+    function fallbackCopy(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(ta);
+    }
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      document.getElementById('toast-text').textContent = msg;
+      t.classList.remove('hidden-toast');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => t.classList.add('hidden-toast'), 2200);
+    }
+
+    function escapeHtml(str) {
+      return str.replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+    }
+
+    function toggleMobileSidebar(show) {
+      const sb = document.getElementById('left-sidebar');
+      sb.classList.toggle('-translate-x-full', !show);
+    }
+
+    function updateClock() {
+      const now = new Date();
+      const hh = String(now.getHours()).padStart(2, '0');
+      const mm = String(now.getMinutes()).padStart(2, '0');
+      document.getElementById('live-clock').textContent = `${hh}:${mm}`;
+    }
+
+    // =========================================================================
+    // 7. WIRE UP CONTROLS & START
+    // =========================================================================
+    function bindControls() {
+      document.getElementById('btn-open-boss').addEventListener('click', () => selectHouse('h00'));
+      document.getElementById('btn-open-skills').addEventListener('click', openSkillsOverview);
+      document.getElementById('btn-start-sop').addEventListener('click', () => selectHouse('h06'));
+      document.getElementById('drawer-close-btn').addEventListener('click', closeDrawer);
+      document.getElementById('btn-overview').addEventListener('click', () => {
+        focusOverview();
+        if (state.selectedHouseId) closeDrawer();
+      });
+
+      document.getElementById('lighting-select').addEventListener('change', (e) => {
+        applyLighting(e.target.value);
+      });
+      document.getElementById('reduce-motion-toggle').addEventListener('change', (e) => {
+        state.reduceMotion = e.target.checked;
+      });
+
+      // Sidebar collapse/expand
+      const sb = document.getElementById('left-sidebar');
+      const expandBtn = document.getElementById('expand-sidebar-btn');
+      document.getElementById('collapse-sidebar-btn').addEventListener('click', () => {
+        if (window.innerWidth < 768) {
+          toggleMobileSidebar(false);
+        } else {
+          sb.classList.add('md:-translate-x-full');
+          expandBtn.classList.remove('hidden');
+          expandBtn.classList.add('flex');
+        }
+      });
+      expandBtn.addEventListener('click', () => {
+        sb.classList.remove('md:-translate-x-full');
+        expandBtn.classList.add('hidden');
+        expandBtn.classList.remove('flex');
+      });
+      document.getElementById('toggle-sidebar-btn').addEventListener('click', () => {
+        const isHidden = sb.classList.contains('-translate-x-full');
+        toggleMobileSidebar(isHidden);
+      });
+
+      // Search
+      const searchInput = document.getElementById('search-input');
+      const clearBtn = document.getElementById('clear-search-btn');
+      searchInput.addEventListener('input', () => {
+        state.searchQuery = searchInput.value;
+        clearBtn.classList.toggle('hidden', !state.searchQuery);
+        renderSidebar();
+        updateFloatingLabelsText();
+      });
+      clearBtn.addEventListener('click', () => {
+        state.searchQuery = '';
+        searchInput.value = '';
+        clearBtn.classList.add('hidden');
+        renderSidebar();
+        updateFloatingLabelsText();
+      });
+
+      // Help modal
+      const modal = document.getElementById('help-modal');
+      document.getElementById('btn-open-help').addEventListener('click', () => modal.classList.remove('hidden'));
+      document.getElementById('help-close-btn').addEventListener('click', () => modal.classList.add('hidden'));
+      document.getElementById('help-ok-btn').addEventListener('click', () => modal.classList.add('hidden'));
+      modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.add('hidden'); });
+
+      document.getElementById('btn-reset-progress').addEventListener('click', () => {
+        state.checkedSops = {};
+        state.checkedSchedule = {};
+        saveState();
+        renderGamification();
+        renderSidebar();
+        updateFloatingLabelsText();
+        if (state.selectedHouseId || state.drawerMode === 'skills') renderDrawer();
+        modal.classList.add('hidden');
+        showToast('已重設所有 SOP 與排程進度');
+      });
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      updateClock();
+      setInterval(updateClock, 30000);
+      renderSidebar();
+      renderGamification();
+      bindControls();
+      initThree();
+      if (window.lucide) lucide.createIcons();
+    });
+  </script>
+</body>
+</html>
